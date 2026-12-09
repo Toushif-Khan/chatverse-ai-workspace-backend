@@ -1,18 +1,20 @@
 const User = require("../models/User");
 const bcrypt = require("bcryptjs");
-const jwt = require("jsonwebtoken")
-
+const jwt = require("jsonwebtoken");
+const {registerSchema , loginSchema} = require("../validator/validation")
 
 const registerUser = async (req,res) =>{
     try{
 
-    const {name , email , password} = req.body; 
+    const result = registerSchema.safeParse(req.body); 
 
-     if( !name || !email || !password){
-    return res.status(400).json({
-        message: "All fields are required"
-    })
- }
+        if(!result.success){
+            return res.status(400).json({
+               message : result.error.issues[0].message
+            });
+        }
+
+        const {name , email , password} = result.data;
 
  const existingUser = await User.findOne({
     email : email
@@ -61,13 +63,15 @@ const loginUser = async(req, res)=>{
 
    try{ 
     
-    const { email , password } = req.body;
+    const result = loginSchema.safeParse(req.body);
 
-    if(!email || !password){
-        return res.status(400).json({
-            message : "All fields are required"
-        });
-    }
+        if(!result.success){
+            return res.status(400).json({
+                message : result.error.issues[0].message
+            })
+        }
+
+        const {email , password} = result.data;
 
     const existingUser = await User.findOne({email})
 
