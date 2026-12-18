@@ -1,13 +1,15 @@
 const Message = require("../models/Message");
 const Workspace = require("../models/Workspace");
 const Chat = require("../models/Chat");
-const getAIreply = require("../services/aiDemo")
+const getAIreply = require("../services/aiDemo");
+const {client} = require("../config/redis");
 
 const createMsg = async (req, res) => {
   try {
     const { content } = req.body;
 
     const { workspaceId, chatId } = req.params;
+    const owner = req.currentUser.id;
 
     if (!content) {
       return res.status(400).json({
@@ -15,16 +17,10 @@ const createMsg = async (req, res) => {
       });
     }
 
-    const matchWorkspace = await Workspace.findById(workspaceId); //(doesn't it conflict with owner)
+    const matchWorkspace = await Workspace.findOne({_id:workspaceId , owner}); //first we check if workspace exist or not //(doesn't it conflict with owner)
     if (!matchWorkspace) {
       return res.status(404).json({
         message: "Not found",
-      });
-    }
-
-    if (matchWorkspace.owner.toString() !== req.currentUser.id) {
-      return res.status(403).json({
-        message: "Forbidden",
       });
     }
 
@@ -63,6 +59,9 @@ const createMsg = async (req, res) => {
       content: AiReply.content
     }
 
+    await client.del(`chatverse:messages:${owner}:${workspaceId}:${chatId}`);
+    console.log("deleted");
+
     return res.status(201).json({
       message: "Message created Sucessfully",
       userMsg,
@@ -81,20 +80,15 @@ const createMsg = async (req, res) => {
 const getMsg = async (req, res) => {
   try {
     const { workspaceId, chatId } = req.params;
+    const owner = req.currentUser.id;
 
-    const matchWorkspace = await Workspace.findById(workspaceId); //first we check if workspace exist or not
+    const matchWorkspace = await Workspace.findOne({_id:workspaceId , owner}); //first we check if workspace exist or not
     if (!matchWorkspace) {
       return res.status(404).json({
         message: "not found",
       });
     }
 
-    if (matchWorkspace.owner.toString() !== req.currentUser.id) {
-      // user and requested workspace are same or not
-      return res.status(403).json({
-        message: "Forbidden",
-      });
-    }
 
     const matchChat = await Chat.findOne({
       //it give surity that chat exist with required workspaceId
@@ -107,6 +101,18 @@ const getMsg = async (req, res) => {
         message: "Not found",
       });
     }
+          
+       const cacheKey = `chatverse:messages:${owner}:${workspaceId}:${chatId}`;
+
+       const cachedData = await client.get(cacheKey);
+
+        if (cachedData) {
+      const parsedData = JSON.parse(cachedData);
+      return res.status(200).json({
+        message: "CACHE HIT",
+        Msgs: parsedData
+            });
+          }
 
     const Msgs = await Message.find({
       //and we return msgs with requested chatId
@@ -117,7 +123,9 @@ const getMsg = async (req, res) => {
       return res.status(200).json({
         message: "No messages",
       });
-    }
+    }       
+
+        await client.set(cacheKey, JSON.stringify(Msgs), { EX: 60 });
 
     return res.status(200).json({
       message: "Fetched Sucessfully",
@@ -134,19 +142,15 @@ const getMsg = async (req, res) => {
 const getOneMsg = async (req, res) => {
   try {
     const { chatId, workspaceId , id} = req.params;
+    const owner = req.currentUser.id;
 
-    const matchWorkspace = await Workspace.findById(workspaceId);
+    const matchWorkspace = await Workspace.findOne({_id:workspaceId , owner});
     if (!matchWorkspace) {
       return res.status(404).json({
         message: "not found",
       });
     }
 
-    if (matchWorkspace.owner.toString() !== req.currentUser.id) {
-      return res.status(403).json({
-        message: "Forbidden",
-      });
-    }
 
     const matchChat = await Chat.findOne({
       _id: chatId,
@@ -159,6 +163,18 @@ const getOneMsg = async (req, res) => {
       });
     }
 
+      const cacheKey = `chatverse:message:${owner}:${workspaceId}:${chatId}:${id}`;
+
+      const cachedData = await client.get(cacheKey);
+
+          if (cachedData){
+          const parsedData = JSON.parse(cachedData);
+           return res.status(200).json({
+            message: "CACHE HIT",
+              Msg:parsedData
+                });
+            }
+
     const Msg = await Message.findOne({
       _id:  id,
       chat: chatId,
@@ -169,6 +185,8 @@ const getOneMsg = async (req, res) => {
         message: "not found",
       });
     }
+
+      await client.set(cacheKey, JSON.stringify(Msg), { EX: 60 });
 
     return res.status(200).json({
       message: "Fetched Sucessfully",
@@ -185,17 +203,12 @@ const getOneMsg = async (req, res) => {
 const deleteMsg = async (req, res) => {
   try {
     const { chatId, workspaceId, id } = req.params;
+    const owner = req.currentUser.id;
 
-    const matchWorkspace = await Workspace.findById(workspaceId);
+    const matchWorkspace = await Workspace.findOne({_id:workspaceId , owner});
     if (!matchWorkspace) {
       return res.status(404).json({
         message: "not found",
-      });
-    }
-
-    if (matchWorkspace.owner.toString() !== req.currentUser.id) {
-      return res.status(403).json({
-        message: "Forbidden",
       });
     }
 
@@ -222,6 +235,10 @@ const deleteMsg = async (req, res) => {
     }
 
     await Msg.deleteOne();
+
+    await client.del(`chatverse:messages:${owner}:${workspaceId}:${chatId}`);
+    await client.del(`chatverse:message:${owner}:${workspaceId}:${chatId}:${id}`);
+    console.log("deleted");
 
     return res.status(200).json({
       message: "Deleted Sucessfully",
