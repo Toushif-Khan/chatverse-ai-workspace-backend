@@ -4,7 +4,7 @@ const {client} = require("../config/redis");
 const rateLimit = async(req,res,next)=>{
 
     const ip = req.ip;
-    const key = `rate-limit:${ip}`;
+    const key = `rate-limit:api:${ip}`;
 
         const count = await client.incr(key);
 
@@ -12,7 +12,7 @@ const rateLimit = async(req,res,next)=>{
            await client.expire(key,60);
         }
 
-        if(count > 5){
+        if(count > 50){
             return res.status(429).json({
                 message: "too many request"
             })
