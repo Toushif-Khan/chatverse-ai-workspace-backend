@@ -1,8 +1,11 @@
+const { client } = require("../config/redis");
 const Workspace = require("../models/Workspace");
 
 const createWorkspace = async (req, res) => {
   try {
     const { name, icon } = req.body;
+
+    const owner = req.currentUser.id;
 
     if (!name) {
       return res.status(400).json({
@@ -16,6 +19,9 @@ const createWorkspace = async (req, res) => {
       icon: icon,
     });
 
+      await client.del(`chatverse:workspaces:${owner}`);// we need to delete the previous list of workspaces in redis 
+    // as redis stores the previous list of workspaces after creatin a new one is added so we need to remove the old data(stale data)  
+                                              
     const createdWorkspace = {
       message: "Workspace Created Successfully",
 
@@ -39,10 +45,26 @@ const getWorkspace = async (req, res) => {
   try {
     const owner = req.currentUser.id;
 
+    const cacheKey = `chatverse:workspaces:${owner}`;
+
+    const cachedData = await client.get(cacheKey);
+
+        if(cachedData){
+          const parsedData = JSON.parse(cachedData);
+          return res.status(200).json({
+            message:"Cache HIT",
+            workspaces : parsedData
+          })
+        }
+
     const workspaces = await Workspace.find({ owner }); //Rule of thumb  //(give all the workspace whose owner is logged in owner)//
     // Listing resources (find): If your query already filters by the logged-in user (or another ownership field), an additional ownership check is usually unnecessary.
     // Workspace.find({ owner: req.currentUser.id })
     // Fetching one resource by ID (findById): You must verify ownership after fetching it, because findById only checks _id, not who owns it.
+
+        await client.set(cacheKey,JSON.stringify(workspaces) , {EX:60});
+
+    
     return res.status(200).json({
       message: "workspaces fetched successfully",
       workspaces,
@@ -57,24 +79,39 @@ const getWorkspace = async (req, res) => {
 
 const getOneWorkspace = async (req, res) => {
   try {
-    const { id } = req.params; // not req.params.id as we are destructuring not assigning if assigining then const id = req.params.id
 
-    const oneWorkspace = await Workspace.findById(id); // searches by Id assigned by mongodb to the workspace , on click frontend sends the _id assigned by mongodb and backend search with the same id
-    // why (id) & not ({id}) because findbyId looks for _id itself if we were doing  findone then findOne({_id : id}) means where _id = id
+      const { id } = req.params; // not req.params.id as we are destructuring not assigning if assigining then const id = req.params.id
+
+        const owner = req.currentUser.id;
+        const cacheKey = `chatverse:workspace:${owner}:${id}`;
+
+      const cachedData = await client.get(cacheKey);
+
+      if(cachedData){
+        const parsedData = JSON.parse(cachedData);
+        return res.status(200).json({
+          message:"Cache HIT",
+          oneWorkspace : parsedData
+        })
+      }
+
+    const oneWorkspace = await Workspace.findOne({_id:id , owner}); //findOne({return result where owner:owner & _id:id so it gurantess request
+    // requested one will be returnded if not found it'll return null})
+
     if (!oneWorkspace) {
       return res.status(404).json({
         message: "Not found",
       });
     }
 
-    if (oneWorkspace.owner.toString() !== req.currentUser.id) {
-      // cause owner is a objectId(check in workspace Schema that'll be objectId("68..."), so, .tostring()
-      return res.status(403).json({
-        message: "Forbidden", // object workspace  {_id:w1, owner: u1 , name : personal} this is to verify current logged in user and the requested workspace belong to same person
-      });
-    }
 
-    return res.status(200).json(oneWorkspace);
+
+    await client.set(cacheKey, JSON.stringify(oneWorkspace),{EX:60});
+
+    return res.status(200).json({
+      message:"Workspace fetched successfully"
+      ,oneWorkspace});
+
   } catch (error) {
     console.log(error);
     return res.status(500).json({
@@ -85,12 +122,13 @@ const getOneWorkspace = async (req, res) => {
 
 const updateWorspace = async (req, res) => {
   try {
-    console.log("UPDATE ROUTE HIT")
+    
     const { id } = req.params;
+    const owner  = req.currentUser.id;
 
     const { name, icon } = req.body;
 
-    const matchWorkspace = await Workspace.findById(id);
+    const matchWorkspace = await Workspace.findOne({_id:id , owner});
 
     if (!matchWorkspace) {
       return res.status(404).json({
@@ -98,11 +136,6 @@ const updateWorspace = async (req, res) => {
       });
     }
 
-    if (matchWorkspace.owner.toString() !== req.currentUser.id) {
-      return res.status(403).json({
-        message: "Forbidden",
-      });
-    }
 
     matchWorkspace.name = name;
     matchWorkspace.icon = icon;
@@ -114,6 +147,10 @@ const updateWorspace = async (req, res) => {
       name: matchWorkspace.name,
       icon: matchWorkspace.icon,
     };
+
+      await client.del(`chatverse:workspace:${owner}:${id}`);  // both are stored sperately the whole list of workspaces and single workspace so,
+      await client.del(`chatverse:workspaces:${owner}`);        // we need to delete the both
+
 
     return res.status(200).json({
       message: "updated",
@@ -130,8 +167,9 @@ const updateWorspace = async (req, res) => {
 const deleteWorkspace = async (req, res) => {
   try {
     const { id } = req.params;
+    const owner = req.currentUser.id;
 
-    const matchWorkspace = await Workspace.findById(id);
+    const matchWorkspace = await Workspace.findOne({_id:id , owner});
 
     if (!matchWorkspace) {
       return res.status(404).json({
@@ -139,13 +177,12 @@ const deleteWorkspace = async (req, res) => {
       });
     }
 
-    if (matchWorkspace.owner.toString() !== req.currentUser.id) {
-      return res.status(403).json({
-        message: "Forbidden",
-      });
-    }
 
     await matchWorkspace.deleteOne();
+
+    await client.del(`chatverse:workspace:${owner}:${id}`);
+    await client.del(`chatverse:workspaces:${owner}`);
+     
 
     return res.status(200).json({
       message: "deleted succesfully",

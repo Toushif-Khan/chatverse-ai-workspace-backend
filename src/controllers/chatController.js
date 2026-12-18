@@ -72,6 +72,7 @@ const getChat = async (req, res) => {
         message: "Forbidden",
       });
     }
+    
 
     const chats = await Chat.find({ workspace: workspaceId }); // we didnt use chhat to workspace security check because
     //query already gurantee every chat belong to requested woorkspace {worspace : workspaceId}
