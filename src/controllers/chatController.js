@@ -1,3 +1,4 @@
+const { client } = require("../config/redis");
 const Chat = require("../models/Chat");
 const Workspace = require("../models/Workspace");
 
@@ -5,14 +6,15 @@ const createChat = async (req, res) => {
   try {
     const { title } = req.body;
     const { workspaceId } = req.params; // on clicking sends which workspace id acc. to the workspace clicked
-  
+    const owner = req.currentUser.id;
+
     if (!title) {
       return res.status(400).json({
         message: "title required",
       });
     }
 
-    const matchWorkspace = await Workspace.findById(workspaceId); // workspace id is unique inside it chats live W1-c1,c2,c3  W2- c1,c2,c3
+    const matchWorkspace = await Workspace.findOne({_id:workspaceId , owner}); // workspace id is unique inside it chats live W1-c1,c2,c3  W2- c1,c2,c3
 
     if (!matchWorkspace) {
       //we verify cause our route is /api/workspaces:workspaceID/chats/:id
@@ -22,17 +24,13 @@ const createChat = async (req, res) => {
       });
     }
 
-    if (matchWorkspace.owner.toString() !== req.currentUser.id) {
-      // to check the workspcae belongs to current user or not  workspace.owner stores the  user id and req.currentuser.id is provided by authMiddleware
-      return res.status(403).json({
-        message: "Forbidden",
-      });
-    }
 
     const newChat = await Chat.create({
       workspace: workspaceId,
       title,
     });
+
+      await client.del(`chatverse:chats:${owner}:${workspaceId}`);
 
     const createdChat = {
       message: "Chat created",
@@ -54,11 +52,14 @@ const createChat = async (req, res) => {
   }
 };
 
+
 const getChat = async (req, res) => {
   try {
     const { workspaceId } = req.params;
 
-    const matchWorkspace = await Workspace.findById(workspaceId);
+    const owner = req.currentUser.id;
+
+   const matchWorkspace = await Workspace.findOne({_id:workspaceId , owner});
 
     if (!matchWorkspace) {
       return res.status(404).json({
@@ -66,21 +67,31 @@ const getChat = async (req, res) => {
       });
     }
 
-    if (matchWorkspace.owner.toString() !== req.currentUser.id) {
-      // to check the workspace belongs to current user or nnt
-      return res.status(403).json({
-        message: "Forbidden",
-      });
-    }
-    
+
+      const cacheKey = `chatverse:chats:${owner}:${workspaceId}`;
+
+      const cachedData = await client.get(cacheKey);
+
+        if(cachedData){
+          const parsedData = JSON.parse(cachedData);
+          return res.status(200).json({
+            message: "CACHE HIT",
+              chats : parsedData
+          })
+        }
 
     const chats = await Chat.find({ workspace: workspaceId }); // we didnt use chhat to workspace security check because
     //query already gurantee every chat belong to requested woorkspace {worspace : workspaceId}
 
+          await client.set(cacheKey,JSON.stringify(chats) , {EX:60});
+       
+
     return res.status(200).json({
-      message: "Fetched Successfully",
+      message: "Fetched Successfully(Cache MISS)",
       chats,
     });
+
+
   } catch (error) {
     console.log(error);
     return res.status(500).json({
@@ -89,12 +100,15 @@ const getChat = async (req, res) => {
   }
 };
 
+
 const getOneChat = async (req, res) => {
   try {
     const { id } = req.params;
     const { workspaceId } = req.params;
+    const owner = req.currentUser.id;
 
-    const matchWorkspace = await Workspace.findById(workspaceId);
+    const matchWorkspace = await Workspace.findOne({_id:workspaceId , owner});
+
 
     if (!matchWorkspace) {
       return res.status(404).json({
@@ -102,30 +116,35 @@ const getOneChat = async (req, res) => {
       });
     }
 
-    if (matchWorkspace.owner.toString() !== req.currentUser.id) {
-      return res.status(403).json({
-        message: "Forbidden",
-      });
-    }
 
-    const chat = await Chat.findById(id);
+        const cacheKey = `chatverse:chat:${owner}:${workspaceId}:${id}`;
 
-    if (!chat) {
+        const cachedData = await client.get(cacheKey);
+
+        if(cachedData){
+          const parsedData = JSON.parse(cachedData);
+          return res.status(200).json({
+            message: "CACHE HIT",
+              chat : parsedData
+          })
+        }
+
+
+    const chat = await Chat.findOne({_id:id , workspace:workspaceId});
+
+     if (!chat) {
       return res.status(404).json({
         message: "Not found",
       });
     }
 
-    if (chat.workspace.toString() !== workspaceId) {
-      //to verify that if the chat is present, also then the chat belongs to same workspace or someother workspace ,else if someone does /workspaces/W1/chats/C5
-      //where C5 actually belongs to W2,  API would return it.
-      return res.status(403).json({
-        message: "Forbidden",
-      });
-    }
+
+      await client.set(cacheKey,JSON.stringify(chat) , {EX:60});
+
+
 
     return res.status(200).json({
-      message: "Fetched Successfully",
+      message: "Fetched Successfully(CACHE MISS)",
       chat,
     });
   } catch (error) {
@@ -136,11 +155,14 @@ const getOneChat = async (req, res) => {
   }
 };
 
+
+
 const updateChat = async (req, res) => {
   try {
     const { id } = req.params;
     const { workspaceId } = req.params;
     const { title } = req.body;
+    const owner = req.currentUser.id;
 
     if (!title) {
       return res.status(400).json({
@@ -148,21 +170,15 @@ const updateChat = async (req, res) => {
       });
     }
 
-    const matchWorkspace = await Workspace.findById(workspaceId); //the request will be put/workspaces/workspaceId/:id
-    //this is to verfiy that the worspaceId that came, there is a workspace with that Id
+      const matchWorkspace = await Workspace.findOne({_id:workspaceId , owner});
+
+
     if (!matchWorkspace) {
       return res.status(404).json({
         message: "Not Found",
       });
     }
 
-    if (matchWorkspace.owner.toString() !== req.currentUser.id) {
-      // this is to verify the workspace requested belongs to current loggedin user
-      return res.status(403).json({
-        // owner has UserId , authmiddleware gives the currentUser Id
-        message: "forbidden",
-      });
-    }
 
     const chat = await Chat.findOne({
       // this is short version before this we did something chat.Workspaace != workspace
@@ -179,6 +195,9 @@ const updateChat = async (req, res) => {
     chat.title = title;
 
     await chat.save();
+
+    await client.del(`chatverse:chat:${owner}:${workspaceId}:${id}`);
+    await client.del(`chatverse:chats:${owner}:${workspaceId}`);
 
     const updatedChat = {
       _id: chat._id,
@@ -197,12 +216,15 @@ const updateChat = async (req, res) => {
   }
 };
 
+
 const deleteChat = async (req, res) => {
   try {
     const { id } = req.params;
     const { workspaceId } = req.params;
+    const owner = req.currentUser.id;
 
-    const matchWorkspace = await Workspace.findById(workspaceId);
+
+    const matchWorkspace = await Workspace.findOne({_id:workspaceId , owner});
 
     if (!matchWorkspace) {
       return res.status(404).json({
@@ -210,11 +232,6 @@ const deleteChat = async (req, res) => {
       });
     }
 
-    if (matchWorkspace.owner.toString() !== req.currentUser.id) {
-      return res.status(403).json({
-        message: "forbidden",
-      });
-    }
 
     const chat = await Chat.findOne({
       _id: id,
@@ -228,6 +245,10 @@ const deleteChat = async (req, res) => {
     }
 
     await chat.deleteOne();
+
+    await client.del(`chatverse:chat:${owner}:${workspaceId}:${id}`);
+    await client.del(`chatverse:chats:${owner}:${workspaceId}`);
+
 
     return res.status(200).json({
       message: "deleted sucessfully",

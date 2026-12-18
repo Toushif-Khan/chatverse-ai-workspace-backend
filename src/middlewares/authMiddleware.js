@@ -19,7 +19,7 @@ const authMiddleware = (req,res,next)=>{
                             //then student ={age:23} just like req ={  
                       //                                           body{...},param{...},query{...} (now it also has)    currentUser {id,iat,eat}   };
 
-        next();  } catch (error) {
+                      next();  } catch (error) {
                     console.error(error)
                     return res.status(401).json({
                         message : "Invalid or expired token"
